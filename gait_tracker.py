@@ -90,27 +90,27 @@ GAIT_PHASE_RANGES: Dict[JointKey, Dict[str, Dict[str, Tuple[float, float] | str]
     "knee": {
         "initial_contact": {
             "label": "Initial Contact (kontakt pięty)",
-            "range": (0.0, 5.0),
+            "range": (0.0, 10.0),
             "hint": "kolano prawie wyprostowane",
         },
         "loading_response": {
             "label": "Loading response (pochłanianie obciążenia)",
-            "range": (10.0, 15.0),
+            "range": (5.0, 25.0),
             "hint": "zgięcie amortyzujące 10–15°",
         },
         "mid_stance": {
             "label": "Mid-stance (podpora środkowa)",
-            "range": (0.0, 7.0),
+            "range": (0.0, 15.0),
             "hint": "wraca do wyprostu",
         },
         "swing": {
             "label": "Swing",
-            "range": (55.0, 65.0),
+            "range": (50.0, 75.0),
             "hint": "maks. zgięcie ok. 60°",
         },
         "terminal_swing": {
             "label": "Terminal swing",
-            "range": (0.0, 5.0),
+            "range": (0.0, 10.0),
             "hint": "przygotowanie do wyprostu",
         },
     },
@@ -123,12 +123,12 @@ GAIT_PHASE_RANGES: Dict[JointKey, Dict[str, Dict[str, Tuple[float, float] | str]
         "mid_stance": {
             "label": "Mid-stance (podpora środkowa)",
             "range": (94.0, 96.0),
-            "hint": "ok. 5° ",
+            "hint": "ok. 94° ",
         },
         "pre_swing": {
             "label": "Pre-swing",
             "range": (108.0, 112.0),
-            "hint": "ok. 20° ",
+            "hint": "ok. 110° ",
         },
         "swing": {
             "label": "Swing",
@@ -335,8 +335,8 @@ def main():
     parser.add_argument(
         "--tolerance-knee",
         type=float,
-        default=RANGE_TOLERANCE_DEG,
-        help=ascii_pl("Tolerancja kątowa (°) dla kolana."),
+        default=25.0,
+        help=ascii_pl("Tolerancja kątowa (°) dla kolana (domyślnie szersza)."),
     )
     parser.add_argument(
         "--tolerance-ankle",
