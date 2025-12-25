@@ -90,27 +90,27 @@ GAIT_PHASE_RANGES: Dict[JointKey, Dict[str, Dict[str, Tuple[float, float] | str]
     "knee": {
         "initial_contact": {
             "label": "Initial Contact (kontakt pięty)",
-            "range": (0.0, 5.0),
+            "range": (0.0, 10.0),
             "hint": "kolano prawie wyprostowane",
         },
         "loading_response": {
             "label": "Loading response (pochłanianie obciążenia)",
-            "range": (10.0, 15.0),
+            "range": (5.0, 25.0),
             "hint": "zgięcie amortyzujące 10–15°",
         },
         "mid_stance": {
             "label": "Mid-stance (podpora środkowa)",
-            "range": (0.0, 7.0),
+            "range": (0.0, 15.0),
             "hint": "wraca do wyprostu",
         },
         "swing": {
             "label": "Swing",
-            "range": (55.0, 65.0),
+            "range": (50.0, 75.0),
             "hint": "maks. zgięcie ok. 60°",
         },
         "terminal_swing": {
             "label": "Terminal swing",
-            "range": (0.0, 5.0),
+            "range": (0.0, 10.0),
             "hint": "przygotowanie do wyprostu",
         },
     },
@@ -123,12 +123,12 @@ GAIT_PHASE_RANGES: Dict[JointKey, Dict[str, Dict[str, Tuple[float, float] | str]
         "mid_stance": {
             "label": "Mid-stance (podpora środkowa)",
             "range": (94.0, 96.0),
-            "hint": "ok. 5° ",
+            "hint": "ok. 94° ",
         },
         "pre_swing": {
             "label": "Pre-swing",
             "range": (108.0, 112.0),
-            "hint": "ok. 20° ",
+            "hint": "ok. 110° ",
         },
         "swing": {
             "label": "Swing",
@@ -235,8 +235,16 @@ def evaluate_joint_range(joint_key: JointKey, flexion_value: float, phase: str, 
     )
 
 
-def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
-    cv2.rectangle(image, (0, 0), (460, 160), (245, 117, 16), -1)
+def draw_feedback_panel(
+    image,
+    feedback: Dict[JointKey, JointFeedback],
+    assessment_info: Optional[Dict] = None,
+):
+    panel_height = 160
+    if assessment_info:
+        panel_height = 200  # More space for assessment info
+    
+    cv2.rectangle(image, (0, 0), (460, panel_height), (245, 117, 16), -1)
     cv2.putText(
         image,
         ascii_pl("Analiza chodu"),
@@ -247,6 +255,73 @@ def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
         2,
         cv2.LINE_AA,
     )
+
+    y_offset = 48
+    
+    # Show assessment progress/stats
+    if assessment_info:
+        if assessment_info.get("collecting"):
+            elapsed = assessment_info["elapsed"]
+            duration = assessment_info["duration"]
+            samples = assessment_info["samples"]
+            progress = min(100, int((elapsed / duration) * 100))
+            status_text = ascii_pl(f"Zbieranie danych: {elapsed:.1f}s / {duration:.1f}s ({progress}%) - {samples} probek")
+            cv2.putText(
+                image,
+                status_text,
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                (255, 255, 0),
+                1,
+                cv2.LINE_AA,
+            )
+            y_offset += 24
+            
+            # Show running averages
+            if assessment_info.get("avg_values"):
+                avg_text = ascii_pl(f"Srednia: B={assessment_info['avg_values']['hip']:.1f}° K={assessment_info['avg_values']['knee']:.1f}° K={assessment_info['avg_values']['ankle']:.1f}°")
+                cv2.putText(
+                    image,
+                    avg_text,
+                    (10, y_offset),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.4,
+                    (255, 255, 255),
+                    1,
+                    cv2.LINE_AA,
+                )
+                y_offset += 20
+        elif assessment_info.get("complete"):
+            result_text = ascii_pl("OCENA ZAKONCZONA - Sprawdz konsolę")
+            cv2.putText(
+                image,
+                result_text,
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 255, 0),
+                2,
+                cv2.LINE_AA,
+            )
+            y_offset += 24
+            if assessment_info.get("all_ok"):
+                result = ascii_pl("WYNIK: Chod POPRAWNY")
+                color = (0, 255, 0)
+            else:
+                result = ascii_pl("WYNIK: Chod wymaga korekty")
+                color = (0, 0, 255)
+            cv2.putText(
+                image,
+                result,
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                color,
+                2,
+                cv2.LINE_AA,
+            )
+            y_offset += 24
 
     issues = []
     for fb in feedback.values():
@@ -260,7 +335,7 @@ def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
             cv2.putText(
                 image,
                 text,
-                (10, 48 + row * 24),
+                (10, y_offset + row * 24),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.45,
                 (0, 0, 255),
@@ -268,16 +343,17 @@ def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
                 cv2.LINE_AA,
             )
     else:
-        cv2.putText(
-            image,
-            ascii_pl("Wszystko w normie"),
-            (10, 48),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (0, 128, 0),
-            2,
-            cv2.LINE_AA,
-        )
+        if not assessment_info or not assessment_info.get("collecting"):
+            cv2.putText(
+                image,
+                ascii_pl("Wszystko w normie"),
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 128, 0),
+                2,
+                cv2.LINE_AA,
+            )
 
 
 def main():
@@ -335,8 +411,8 @@ def main():
     parser.add_argument(
         "--tolerance-knee",
         type=float,
-        default=RANGE_TOLERANCE_DEG,
-        help=ascii_pl("Tolerancja kątowa (°) dla kolana."),
+        default=25.0,
+        help=ascii_pl("Tolerancja kątowa (°) dla kolana (domyślnie szersza)."),
     )
     parser.add_argument(
         "--tolerance-ankle",
@@ -355,6 +431,12 @@ def main():
         type=str,
         default=None,
         help=ascii_pl("Ścieżka do pliku CSV do zapisu kątów."),
+    )
+    parser.add_argument(
+        "--assessment-duration",
+        type=float,
+        default=0.0,
+        help=ascii_pl("Czas zbierania danych do oceny (sekundy, 0 = tryb ciągły). Domyślnie 0."),
     )
     args = parser.parse_args()
 
@@ -386,6 +468,12 @@ def main():
         log_writer.writerow(["timestamp", "hip", "knee", "ankle"])
 
     last_smoothed: Optional[Dict[JointKey, float]] = None
+
+    # Assessment mode: collect data over time and evaluate at the end
+    assessment_mode = args.assessment_duration > 0.0
+    assessment_start_time: Optional[float] = None
+    assessment_samples: Dict[JointKey, list[float]] = {"hip": [], "knee": [], "ankle": []}
+    assessment_complete = False
 
     with mp_pose.Pose(min_detection_confidence=0.5, min_tracking_confidence=0.5) as pose:
         while cap.isOpened():
@@ -449,6 +537,91 @@ def main():
                 else:
                     display_values = flexion_values
 
+                # Assessment mode: collect samples
+                assessment_info: Optional[Dict] = None
+                if not assessment_mode:
+                    assessment_info = None
+                if assessment_mode and not assessment_complete:
+                    current_time = time.time()
+                    if assessment_start_time is None:
+                        assessment_start_time = current_time
+                    
+                    elapsed = current_time - assessment_start_time
+                    if elapsed < args.assessment_duration:
+                        # Collect sample
+                        for joint in display_values:
+                            assessment_samples[joint].append(display_values[joint])
+                        
+                        # Compute running averages for display
+                        running_avg = {
+                            joint: np.mean(assessment_samples[joint]) if assessment_samples[joint] else display_values[joint]
+                            for joint in display_values
+                        }
+                        assessment_info = {
+                            "collecting": True,
+                            "elapsed": elapsed,
+                            "duration": args.assessment_duration,
+                            "samples": len(assessment_samples['hip']),
+                            "avg_values": running_avg,
+                        }
+                    else:
+                        # Assessment complete - compute averages
+                        assessment_complete = True
+                        avg_values = {
+                            joint: np.mean(assessment_samples[joint]) if assessment_samples[joint] else 0.0
+                            for joint in assessment_samples
+                        }
+                        # Evaluate final assessment
+                        final_feedback = {
+                            joint: evaluate_joint_range(joint, avg_values[joint], active_phases[joint], tolerances[joint])
+                            for joint in avg_values
+                        }
+                        # Print final assessment to console
+                        print("\n" + "="*60)
+                        print(ascii_pl("OCENA KOŃCOWA CHODU"))
+                        print("="*60)
+                        print(ascii_pl(f"Czas pomiaru: {args.assessment_duration:.1f} sekund"))
+                        print(ascii_pl(f"Zebrane próbki: {len(assessment_samples['hip'])}"))
+                        print("-"*60)
+                        all_ok = True
+                        for joint in ["hip", "knee", "ankle"]:
+                            fb = final_feedback[joint]
+                            status = ascii_pl("✓ OK") if fb.ok else ascii_pl("✗ POZA ZAKRESEM")
+                            print(ascii_pl(f"{fb.label}: {avg_values[joint]:.1f}° (cel: {fb.range_values[0]:.0f}-{fb.range_values[1]:.0f}°) - {status}"))
+                            if not fb.ok:
+                                all_ok = False
+                                print(ascii_pl(f"  → {fb.hint}"))
+                        print("-"*60)
+                        if all_ok:
+                            print(ascii_pl("WYNIK: Chód jest POPRAWNY ✓"))
+                        else:
+                            print(ascii_pl("WYNIK: Chód wymaga korekty ✗"))
+                        print("="*60 + "\n")
+                        
+                        assessment_info = {
+                            "complete": True,
+                            "all_ok": all_ok,
+                        }
+                        
+                        # Use averages for display
+                        display_values = avg_values
+                elif assessment_complete:
+                    # Show final results
+                    avg_values = {
+                        joint: np.mean(assessment_samples[joint]) if assessment_samples[joint] else display_values[joint]
+                        for joint in display_values
+                    }
+                    display_values = avg_values
+                    final_feedback = {
+                        joint: evaluate_joint_range(joint, avg_values[joint], active_phases[joint], tolerances[joint])
+                        for joint in avg_values
+                    }
+                    all_ok = all(fb.ok for fb in final_feedback.values())
+                    assessment_info = {
+                        "complete": True,
+                        "all_ok": all_ok,
+                    }
+
                 joint_feedback = {
                     joint: evaluate_joint_range(joint, display_values[joint], active_phases[joint], tolerances[joint])
                     for joint in display_values
@@ -468,7 +641,7 @@ def main():
                         cv2.LINE_AA,
                     )
 
-                draw_feedback_panel(image, joint_feedback)
+                draw_feedback_panel(image, joint_feedback, assessment_info)
 
                 if log_writer:
                     log_writer.writerow(

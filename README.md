@@ -29,6 +29,17 @@ Przydatne argumenty:
 - `--tolerance-hip|knee|ankle` – tolerancja (°) osobno dla stawów (domyślnie 10°)
 - `--smooth-alpha` – wygładzanie EMA kątów (0 wyłącza, domyślnie 0.2)
 - `--log ścieżka.csv` – zapis kątów (timestamp, hip, knee, ankle) do pliku CSV
+- `--assessment-duration N` – tryb oceny: zbieranie danych przez N sekund, następnie ocena na podstawie średnich (0 = tryb ciągły, domyślnie 0)
+
+## Tryb oceny
+
+Domyślnie program działa w trybie ciągłym, pokazując wartości w czasie rzeczywistym. Aby uzyskać bardziej wiarygodną ocenę chodu, użyj flagi `--assessment-duration`:
+
+```bash
+python gait_tracker.py --assessment-duration 15
+```
+
+Program będzie zbierał dane przez 15 sekund, wyświetlając postęp i średnie wartości na bieżąco. Po zakończeniu zbierania, w konsoli pojawi się szczegółowa ocena końcowa z informacją, czy chód jest poprawny, czy wymaga korekty.
 
 Wyjście programu to okno OpenCV z podglądem kamery. Zielone napisy oznaczają wartości w zakresie, czerwone informują o przekroczeniu z komentarzem w panelu.
 
