@@ -293,35 +293,35 @@ def draw_feedback_panel(
                 )
                 y_offset += 20
         elif assessment_info.get("complete"):
-            result_text = ascii_pl("OCENA ZAKONCZONA - Sprawdz konsolę")
+            result_text = ascii_pl("OCENA ZAKONCZONA")
             cv2.putText(
                 image,
                 result_text,
                 (10, y_offset),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
-                (0, 255, 0),
+                0.6,
+                (255, 255, 255),
                 2,
                 cv2.LINE_AA,
             )
-            y_offset += 24
+            y_offset += 28
             if assessment_info.get("all_ok"):
-                result = ascii_pl("WYNIK: Chod POPRAWNY")
+                result = ascii_pl("WYNIK: Chod POPRAWNY ✓")
                 color = (0, 255, 0)
             else:
-                result = ascii_pl("WYNIK: Chod wymaga korekty")
+                result = ascii_pl("WYNIK: Chod wymaga korekty ✗")
                 color = (0, 0, 255)
             cv2.putText(
                 image,
                 result,
                 (10, y_offset),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
+                0.7,
                 color,
-                2,
+                3,
                 cv2.LINE_AA,
             )
-            y_offset += 24
+            y_offset += 30
 
     issues = []
     for fb in feedback.values():
@@ -435,8 +435,8 @@ def main():
     parser.add_argument(
         "--assessment-duration",
         type=float,
-        default=0.0,
-        help=ascii_pl("Czas zbierania danych do oceny (sekundy, 0 = tryb ciągły). Domyślnie 0."),
+        default=10.0,
+        help=ascii_pl("Czas zbierania danych do oceny (sekundy, 0 = tryb ciągły). Domyślnie 10 sekund."),
     )
     args = parser.parse_args()
 
@@ -474,6 +474,12 @@ def main():
     assessment_start_time: Optional[float] = None
     assessment_samples: Dict[JointKey, list[float]] = {"hip": [], "knee": [], "ankle": []}
     assessment_complete = False
+    
+    # Countdown before starting measurement
+    countdown_start_time: Optional[float] = None
+    countdown_duration = 3.0  # 3 seconds countdown
+    countdown_active = False
+    all_points_visible = False
 
     with mp_pose.Pose(min_detection_confidence=0.5, min_tracking_confidence=0.5) as pose:
         while cap.isOpened():
@@ -500,6 +506,14 @@ def main():
                 }
                 missing = [JOINT_LABELS[j] for j, v in vis.items() if v < VISIBILITY_THRESHOLD]
                 if missing:
+                    # Reset countdown and measurement if points become invisible
+                    if countdown_active:
+                        countdown_active = False
+                        countdown_start_time = None
+                    if assessment_start_time is not None and not assessment_complete:
+                        assessment_start_time = None
+                        assessment_samples = {"hip": [], "knee": [], "ankle": []}
+                    all_points_visible = False
                     warn = ascii_pl("Słaba widoczność: " + ", ".join(missing))
                     cv2.putText(
                         image,
@@ -522,6 +536,77 @@ def main():
                     if cv2.waitKey(10) & 0xFF == ord("q"):
                         break
                     continue
+
+                # All points are visible - handle countdown
+                all_points_visible = True
+                current_time = time.time()
+                
+                # Start countdown if not started yet and in assessment mode
+                if assessment_mode and not assessment_complete and not countdown_active and assessment_start_time is None:
+                    countdown_active = True
+                    countdown_start_time = current_time
+                
+                # Handle countdown display and transition to measurement
+                if countdown_active:
+                    elapsed_countdown = current_time - countdown_start_time
+                    remaining = countdown_duration - elapsed_countdown
+                    
+                    if remaining > 0:
+                        # Show countdown
+                        countdown_number = int(remaining) + 1
+                        h, w, _ = image.shape
+                        countdown_text = str(countdown_number)
+                        text_size = cv2.getTextSize(countdown_text, cv2.FONT_HERSHEY_SIMPLEX, 3, 5)[0]
+                        text_x = (w - text_size[0]) // 2
+                        text_y = (h + text_size[1]) // 2
+                        
+                        # Draw background circle
+                        cv2.circle(image, (w // 2, h // 2), 80, (0, 0, 0), -1)
+                        cv2.circle(image, (w // 2, h // 2), 80, (255, 255, 255), 3)
+                        
+                        # Draw countdown number
+                        cv2.putText(
+                            image,
+                            countdown_text,
+                            (text_x, text_y),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            3,
+                            (0, 255, 255),
+                            5,
+                            cv2.LINE_AA,
+                        )
+                        
+                        # Show "Przygotuj się" message
+                        prep_text = ascii_pl("Przygotuj się...")
+                        prep_size = cv2.getTextSize(prep_text, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)[0]
+                        prep_x = (w - prep_size[0]) // 2
+                        cv2.putText(
+                            image,
+                            prep_text,
+                            (prep_x, h // 2 + 120),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.8,
+                            (255, 255, 255),
+                            2,
+                            cv2.LINE_AA,
+                        )
+                        
+                        # Don't process measurement during countdown
+                        mp_drawing.draw_landmarks(
+                            image,
+                            results.pose_landmarks,
+                            mp_pose.POSE_CONNECTIONS,
+                            mp_drawing.DrawingSpec(color=(245, 117, 66), thickness=2, circle_radius=2),
+                            mp_drawing.DrawingSpec(color=(245, 66, 230), thickness=2, circle_radius=2),
+                        )
+                        cv2.imshow(ascii_pl("Analiza chodu"), image)
+                        if cv2.waitKey(10) & 0xFF == ord("q"):
+                            break
+                        continue
+                    else:
+                        # Countdown finished - start measurement
+                        countdown_active = False
+                        assessment_start_time = current_time
 
                 flexion_values, anchors = compute_lower_body_flexion(landmarks, args.side)
                 if args.smooth_alpha > 0:
