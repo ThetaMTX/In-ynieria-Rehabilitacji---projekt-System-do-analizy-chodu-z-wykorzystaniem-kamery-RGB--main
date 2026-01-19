@@ -235,8 +235,16 @@ def evaluate_joint_range(joint_key: JointKey, flexion_value: float, phase: str, 
     )
 
 
-def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
-    cv2.rectangle(image, (0, 0), (460, 160), (245, 117, 16), -1)
+def draw_feedback_panel(
+    image,
+    feedback: Dict[JointKey, JointFeedback],
+    assessment_info: Optional[Dict] = None,
+):
+    panel_height = 160
+    if assessment_info:
+        panel_height = 200  # More space for assessment info
+    
+    cv2.rectangle(image, (0, 0), (460, panel_height), (245, 117, 16), -1)
     cv2.putText(
         image,
         ascii_pl("Analiza chodu"),
@@ -247,6 +255,73 @@ def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
         2,
         cv2.LINE_AA,
     )
+
+    y_offset = 48
+    
+    # Show assessment progress/stats
+    if assessment_info:
+        if assessment_info.get("collecting"):
+            elapsed = assessment_info["elapsed"]
+            duration = assessment_info["duration"]
+            samples = assessment_info["samples"]
+            progress = min(100, int((elapsed / duration) * 100))
+            status_text = ascii_pl(f"Zbieranie danych: {elapsed:.1f}s / {duration:.1f}s ({progress}%) - {samples} probek")
+            cv2.putText(
+                image,
+                status_text,
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.45,
+                (255, 255, 0),
+                1,
+                cv2.LINE_AA,
+            )
+            y_offset += 24
+            
+            # Show running averages
+            if assessment_info.get("avg_values"):
+                avg_text = ascii_pl(f"Srednia: B={assessment_info['avg_values']['hip']:.1f}° K={assessment_info['avg_values']['knee']:.1f}° K={assessment_info['avg_values']['ankle']:.1f}°")
+                cv2.putText(
+                    image,
+                    avg_text,
+                    (10, y_offset),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.4,
+                    (255, 255, 255),
+                    1,
+                    cv2.LINE_AA,
+                )
+                y_offset += 20
+        elif assessment_info.get("complete"):
+            result_text = ascii_pl("OCENA ZAKONCZONA")
+            cv2.putText(
+                image,
+                result_text,
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                (255, 255, 255),
+                2,
+                cv2.LINE_AA,
+            )
+            y_offset += 28
+            if assessment_info.get("all_ok"):
+                result = ascii_pl("WYNIK: Chod POPRAWNY ✓")
+                color = (0, 255, 0)
+            else:
+                result = ascii_pl("WYNIK: Chod wymaga korekty ✗")
+                color = (0, 0, 255)
+            cv2.putText(
+                image,
+                result,
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                color,
+                3,
+                cv2.LINE_AA,
+            )
+            y_offset += 30
 
     issues = []
     for fb in feedback.values():
@@ -260,7 +335,7 @@ def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
             cv2.putText(
                 image,
                 text,
-                (10, 48 + row * 24),
+                (10, y_offset + row * 24),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.45,
                 (0, 0, 255),
@@ -268,16 +343,17 @@ def draw_feedback_panel(image, feedback: Dict[JointKey, JointFeedback]):
                 cv2.LINE_AA,
             )
     else:
-        cv2.putText(
-            image,
-            ascii_pl("Wszystko w normie"),
-            (10, 48),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.5,
-            (0, 128, 0),
-            2,
-            cv2.LINE_AA,
-        )
+        if not assessment_info or not assessment_info.get("collecting"):
+            cv2.putText(
+                image,
+                ascii_pl("Wszystko w normie"),
+                (10, y_offset),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5,
+                (0, 128, 0),
+                2,
+                cv2.LINE_AA,
+            )
 
 
 def main():
@@ -356,6 +432,12 @@ def main():
         default=None,
         help=ascii_pl("Ścieżka do pliku CSV do zapisu kątów."),
     )
+    parser.add_argument(
+        "--assessment-duration",
+        type=float,
+        default=10.0,
+        help=ascii_pl("Czas zbierania danych do oceny (sekundy, 0 = tryb ciągły). Domyślnie 10 sekund."),
+    )
     args = parser.parse_args()
 
     active_phases = {"hip": args.hip_phase, "knee": args.knee_phase, "ankle": args.ankle_phase}
@@ -387,6 +469,18 @@ def main():
 
     last_smoothed: Optional[Dict[JointKey, float]] = None
 
+    # Assessment mode: collect data over time and evaluate at the end
+    assessment_mode = args.assessment_duration > 0.0
+    assessment_start_time: Optional[float] = None
+    assessment_samples: Dict[JointKey, list[float]] = {"hip": [], "knee": [], "ankle": []}
+    assessment_complete = False
+    
+    # Countdown before starting measurement
+    countdown_start_time: Optional[float] = None
+    countdown_duration = 3.0  # 3 seconds countdown
+    countdown_active = False
+    all_points_visible = False
+
     with mp_pose.Pose(min_detection_confidence=0.5, min_tracking_confidence=0.5) as pose:
         while cap.isOpened():
             ret, frame = cap.read()
@@ -412,6 +506,14 @@ def main():
                 }
                 missing = [JOINT_LABELS[j] for j, v in vis.items() if v < VISIBILITY_THRESHOLD]
                 if missing:
+                    # Reset countdown and measurement if points become invisible
+                    if countdown_active:
+                        countdown_active = False
+                        countdown_start_time = None
+                    if assessment_start_time is not None and not assessment_complete:
+                        assessment_start_time = None
+                        assessment_samples = {"hip": [], "knee": [], "ankle": []}
+                    all_points_visible = False
                     warn = ascii_pl("Słaba widoczność: " + ", ".join(missing))
                     cv2.putText(
                         image,
@@ -435,6 +537,77 @@ def main():
                         break
                     continue
 
+                # All points are visible - handle countdown
+                all_points_visible = True
+                current_time = time.time()
+                
+                # Start countdown if not started yet and in assessment mode
+                if assessment_mode and not assessment_complete and not countdown_active and assessment_start_time is None:
+                    countdown_active = True
+                    countdown_start_time = current_time
+                
+                # Handle countdown display and transition to measurement
+                if countdown_active:
+                    elapsed_countdown = current_time - countdown_start_time
+                    remaining = countdown_duration - elapsed_countdown
+                    
+                    if remaining > 0:
+                        # Show countdown
+                        countdown_number = int(remaining) + 1
+                        h, w, _ = image.shape
+                        countdown_text = str(countdown_number)
+                        text_size = cv2.getTextSize(countdown_text, cv2.FONT_HERSHEY_SIMPLEX, 3, 5)[0]
+                        text_x = (w - text_size[0]) // 2
+                        text_y = (h + text_size[1]) // 2
+                        
+                        # Draw background circle
+                        cv2.circle(image, (w // 2, h // 2), 80, (0, 0, 0), -1)
+                        cv2.circle(image, (w // 2, h // 2), 80, (255, 255, 255), 3)
+                        
+                        # Draw countdown number
+                        cv2.putText(
+                            image,
+                            countdown_text,
+                            (text_x, text_y),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            3,
+                            (0, 255, 255),
+                            5,
+                            cv2.LINE_AA,
+                        )
+                        
+                        # Show "Przygotuj się" message
+                        prep_text = ascii_pl("Przygotuj się...")
+                        prep_size = cv2.getTextSize(prep_text, cv2.FONT_HERSHEY_SIMPLEX, 0.8, 2)[0]
+                        prep_x = (w - prep_size[0]) // 2
+                        cv2.putText(
+                            image,
+                            prep_text,
+                            (prep_x, h // 2 + 120),
+                            cv2.FONT_HERSHEY_SIMPLEX,
+                            0.8,
+                            (255, 255, 255),
+                            2,
+                            cv2.LINE_AA,
+                        )
+                        
+                        # Don't process measurement during countdown
+                        mp_drawing.draw_landmarks(
+                            image,
+                            results.pose_landmarks,
+                            mp_pose.POSE_CONNECTIONS,
+                            mp_drawing.DrawingSpec(color=(245, 117, 66), thickness=2, circle_radius=2),
+                            mp_drawing.DrawingSpec(color=(245, 66, 230), thickness=2, circle_radius=2),
+                        )
+                        cv2.imshow(ascii_pl("Analiza chodu"), image)
+                        if cv2.waitKey(10) & 0xFF == ord("q"):
+                            break
+                        continue
+                    else:
+                        # Countdown finished - start measurement
+                        countdown_active = False
+                        assessment_start_time = current_time
+
                 flexion_values, anchors = compute_lower_body_flexion(landmarks, args.side)
                 if args.smooth_alpha > 0:
                     if last_smoothed is None:
@@ -448,6 +621,91 @@ def main():
                     display_values = last_smoothed
                 else:
                     display_values = flexion_values
+
+                # Assessment mode: collect samples
+                assessment_info: Optional[Dict] = None
+                if not assessment_mode:
+                    assessment_info = None
+                if assessment_mode and not assessment_complete:
+                    current_time = time.time()
+                    if assessment_start_time is None:
+                        assessment_start_time = current_time
+                    
+                    elapsed = current_time - assessment_start_time
+                    if elapsed < args.assessment_duration:
+                        # Collect sample
+                        for joint in display_values:
+                            assessment_samples[joint].append(display_values[joint])
+                        
+                        # Compute running averages for display
+                        running_avg = {
+                            joint: np.mean(assessment_samples[joint]) if assessment_samples[joint] else display_values[joint]
+                            for joint in display_values
+                        }
+                        assessment_info = {
+                            "collecting": True,
+                            "elapsed": elapsed,
+                            "duration": args.assessment_duration,
+                            "samples": len(assessment_samples['hip']),
+                            "avg_values": running_avg,
+                        }
+                    else:
+                        # Assessment complete - compute averages
+                        assessment_complete = True
+                        avg_values = {
+                            joint: np.mean(assessment_samples[joint]) if assessment_samples[joint] else 0.0
+                            for joint in assessment_samples
+                        }
+                        # Evaluate final assessment
+                        final_feedback = {
+                            joint: evaluate_joint_range(joint, avg_values[joint], active_phases[joint], tolerances[joint])
+                            for joint in avg_values
+                        }
+                        # Print final assessment to console
+                        print("\n" + "="*60)
+                        print(ascii_pl("OCENA KOŃCOWA CHODU"))
+                        print("="*60)
+                        print(ascii_pl(f"Czas pomiaru: {args.assessment_duration:.1f} sekund"))
+                        print(ascii_pl(f"Zebrane próbki: {len(assessment_samples['hip'])}"))
+                        print("-"*60)
+                        all_ok = True
+                        for joint in ["hip", "knee", "ankle"]:
+                            fb = final_feedback[joint]
+                            status = ascii_pl("✓ OK") if fb.ok else ascii_pl("✗ POZA ZAKRESEM")
+                            print(ascii_pl(f"{fb.label}: {avg_values[joint]:.1f}° (cel: {fb.range_values[0]:.0f}-{fb.range_values[1]:.0f}°) - {status}"))
+                            if not fb.ok:
+                                all_ok = False
+                                print(ascii_pl(f"  → {fb.hint}"))
+                        print("-"*60)
+                        if all_ok:
+                            print(ascii_pl("WYNIK: Chód jest POPRAWNY ✓"))
+                        else:
+                            print(ascii_pl("WYNIK: Chód wymaga korekty ✗"))
+                        print("="*60 + "\n")
+                        
+                        assessment_info = {
+                            "complete": True,
+                            "all_ok": all_ok,
+                        }
+                        
+                        # Use averages for display
+                        display_values = avg_values
+                elif assessment_complete:
+                    # Show final results
+                    avg_values = {
+                        joint: np.mean(assessment_samples[joint]) if assessment_samples[joint] else display_values[joint]
+                        for joint in display_values
+                    }
+                    display_values = avg_values
+                    final_feedback = {
+                        joint: evaluate_joint_range(joint, avg_values[joint], active_phases[joint], tolerances[joint])
+                        for joint in avg_values
+                    }
+                    all_ok = all(fb.ok for fb in final_feedback.values())
+                    assessment_info = {
+                        "complete": True,
+                        "all_ok": all_ok,
+                    }
 
                 joint_feedback = {
                     joint: evaluate_joint_range(joint, display_values[joint], active_phases[joint], tolerances[joint])
@@ -468,7 +726,7 @@ def main():
                         cv2.LINE_AA,
                     )
 
-                draw_feedback_panel(image, joint_feedback)
+                draw_feedback_panel(image, joint_feedback, assessment_info)
 
                 if log_writer:
                     log_writer.writerow(
